@@ -2,7 +2,8 @@ import * as T from 'three'
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js'
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js'
-import {info, type Organ,type Part} from './data'
+import {info,heartCut,flowSteps,type Organ,type Part,type View} from './data'
+import {beating,createInside,region,type Blood} from './flow'
 
 type Surface=T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>
 // HeartAtelier fuses the pulmonary trunk, ventricular surfaces and superficial
@@ -17,8 +18,7 @@ function partition(root:T.Group,name:string){
   mid.setScalar(0)
   for(const id of ids)mid.add(v.fromBufferAttribute(p,id))
   const {x,y,z}=mid.multiplyScalar(1/3)
-  const key=name==='Aorta' ? y>1.22?'arch':z<-.14?'descending':'ascending'
-    :y>.49-.23*x?'trunk':x>.2-.13*y-.10*z?'left':'right'
+  const key=region(name,x,y,z)
   ;(bins[key]??=[]).push(...ids)
  }
  for(const [key,indices] of Object.entries(bins)){
@@ -31,6 +31,7 @@ function partition(root:T.Group,name:string){
  }
  mesh.removeFromParent()
 }
+type Model=Organ|'Opened'
 const matches=(m:Surface,p:Part)=>p.meshes.some(key=>m.name.startsWith(key))
 export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loading:(state:string)=>void){
  const r=new T.WebGLRenderer({alpha:true,antialias:true})
@@ -42,11 +43,11 @@ export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loadin
  const scene=new T.Scene(),cam=new T.OrthographicCamera(-2,2,2,-2,.1,80)
  cam.position.z=10
  const controls=new OrbitControls(cam,r.domElement)
- controls.enablePan=false
+ controls.screenSpacePanning=true;controls.zoomToCursor=true
  controls.enableDamping=true
  controls.dampingFactor=.105
  controls.rotateSpeed=.78
- controls.minZoom=.65;controls.maxZoom=4;controls.autoRotateSpeed=1.45
+ controls.minZoom=.65;controls.maxZoom=9;controls.autoRotateSpeed=1.45
  const pm=new T.PMREMGenerator(r),room=new RoomEnvironment(),env=pm.fromScene(room,.04)
  scene.environment=env.texture;scene.environmentIntensity=.33;room.dispose();pm.dispose()
  function light(x:number,y:number,z:number,c:number,power:number){
@@ -54,13 +55,32 @@ export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loadin
  }
  light(-3,5,4,0xfff0e2,3.1);light(4,0,3,0xffe6da,.64);light(3,3,-4,0xffe2d6,2);light(-4,2,-3,0xffe2d6,1.5)
  const loader=new GLTFLoader()
- const cache=new Map<Organ,Promise<T.Group>>()
+ const cache=new Map<Model,Promise<T.Group>>()
+ let view:View='exterior',step=-1,blood:Blood='all',playing=false,bpm=60,inside:ReturnType<typeof createInside>|undefined,turn:{from:number,to:number,t:number}|undefined
  let organ:Organ='Heart',root:T.Group|undefined,part:Part|undefined,solo=false,cut=false,dead=false,epoch=0
  const surfaces=(group:T.Object3D,fn:(m:Surface)=>void)=>group.traverse(o=>{if(o instanceof T.Mesh)fn(o as Surface)})
- async function load(key:Organ){
+ const teaching=()=>organ==='Heart'&&cut?heartCut.parts:info[organ].parts
+ /** The heart with its front removed. Loaded only when Cross-section is first opened. */
+ async function loadOpened(){
+  const {scene:model}=await loader.loadAsync('/models/heart-cut.glb')
+  surfaces(model,m=>{
+   m.name=m.material.name.replace('CUT_','')
+   const base=beating(m.material.clone()),ghost=beating(m.material.clone())
+   if(base.map)base.map.anisotropy=8
+   base.color.setRGB(1.06,.93,.92);base.roughness=m.name==='Outside'?.447:.4
+   ghost.transparent=true;ghost.opacity=.16;ghost.depthWrite=false;ghost.color.setRGB(.93,.78,.73)
+   m.userData.base=base;m.userData.ghost=ghost
+  })
+  return model
+ }
+ async function load(key:Model):Promise<T.Group>{
+  if(key==='Opened')return loadOpened()
   const group=new T.Group()
   const [base,cover]=await Promise.all([loader.loadAsync(key==='Heart'?'/models/heart.glb':'/models/eye.glb'),key==='Eye'?loader.loadAsync('/models/cover.glb'):undefined])
   if(key==='Heart'){
+   const [pools,wire]=await Promise.all([loader.loadAsync('/models/heart-blood.glb'),loader.loadAsync('/models/heart-wire.glb')])
+   if(dead)return group
+   inside=createInside(pools.scene,wire.scene);scene.add(inside.group);inside.rest()
    partition(base.scene,'Aorta');partition(base.scene,'Ventricles')
   }else{
    base.scene.scale.setScalar(1/.012)
@@ -76,7 +96,12 @@ export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loadin
    ghost.side=T.FrontSide;ghost.transparent=true;ghost.opacity=.14;ghost.depthWrite=false
    ghost.color.setRGB(.93,.78,.73)
    m.userData.ghost=ghost
-   if(key==='Heart'){m.material.roughness=.447;m.material.color.setRGB(1.08,.86,.85)}
+   if(key==='Heart'){m.material.roughness=.447;m.material.color.setRGB(1.08,.86,.85)
+    beating(m.material);beating(ghost)
+    // Faint skin for the see-through view, and an invisible one that hides the far side of the wire mesh.
+    const skin=beating(new T.MeshBasicMaterial({color:0xd9a294,transparent:true,opacity:.055,depthWrite:false}));m.userData.skin=skin
+    m.userData.mask=beating(new T.MeshBasicMaterial({colorWrite:false}),.03)
+   }
   })
   return group
  }
@@ -89,10 +114,10 @@ export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loadin
   const direction=cam.position.clone().normalize()
   const pins=host.parentElement.querySelectorAll<HTMLElement>('[data-pin]')
   pins.forEach(el=>{
-   const target=part||info[organ].parts[Number(el.dataset.pin)]
+   const target=view==='flow'?flowSteps[step]:part||teaching()[Number(el.dataset.pin)]
    if(!target)return
    const pos=root!.localToWorld(new T.Vector3(...target.point))
-   const behind=direction.z<-.15 && !part
+   const behind=view!=='flow'&&direction.z<(cut&&!eye?.3:-.15) && !part
    pos.project(cam)
    el.style.left=(pos.x+1)*50+'%'
    el.style.top=(1-pos.y)*50+'%'
@@ -108,10 +133,18 @@ export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loadin
  function animate(now:number){
   const dt=lastTime?Math.min((now-lastTime)/1000,.05):1/60
   lastTime=now
+  if(turn){
+   turn.t=Math.min(1,turn.t+dt/.9)
+   const e=turn.t*turn.t*(3-2*turn.t),a=turn.from+(turn.to-turn.from)*e,o=cam.position.clone().sub(controls.target),h=Math.hypot(o.x,o.z)
+   cam.position.set(Math.sin(a)*h,o.y,Math.cos(a)*h).add(controls.target)
+   if(turn.t===1)turn=undefined
+  }
+  const live=playing&&organ==='Heart'&&!!inside&&!!root
+  if(live)inside!.tick(dt,bpm)
   const moved=controls.update(dt)
   frame=0
   paint()
-  if(moved||controls.autoRotate)requestFrame()
+  if(moved||controls.autoRotate||live||turn)requestFrame()
   else lastTime=0
  }
  function spin(value:boolean){
@@ -119,6 +152,7 @@ export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loadin
   requestFrame()
  }
  controls.addEventListener('change',requestFrame)
+ controls.addEventListener('start',()=>{turn=undefined})
 
  function size(){
   const aspect=host.clientWidth/Math.max(host.clientHeight,1)
@@ -129,7 +163,7 @@ export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loadin
  const observer=new ResizeObserver(size);observer.observe(host)
  function reset(){
   // Flush pending motion before restoring the home camera.
-  controls.autoRotate=false
+  controls.autoRotate=false;turn=undefined
   controls.enableDamping=false
   controls.update()
   controls.enableDamping=true
@@ -149,7 +183,12 @@ export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loadin
    m.visible=show||!solo
    m.material=show?m.userData.base:m.userData.ghost
    m.renderOrder=show?0:1
+   if(organ==='Heart'&&view!=='exterior'){m.material=view==='flow'?m.userData.skin:m.userData.mask;m.renderOrder=view==='flow'?1:-1}
   })
+  if(inside){
+   const focus=part
+   inside.show(organ==='Heart'?view:'exterior',step,blood,focus&&(name=>focus.meshes.some(k=>name.startsWith(k))),solo)
+  }
   if(solo&&part){
    const box=new T.Box3(),point=new T.Vector3()
    root.updateMatrixWorld(true)
@@ -170,22 +209,24 @@ export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loadin
   }
   paint()
  }
- async function select(key:Organ){
+ async function select(key:Organ,opened=false){
+  const file:Model=opened?'Opened':key
   const ticket=++epoch
   if(root)scene.remove(root)
-  root=undefined;organ=key;part=undefined;cut=false;solo=false;reset();loading('Loading '+key.toLowerCase()+'…')
-  if(!cache.has(key))cache.set(key,load(key))
+  inside?.show('exterior',-1,'all',undefined,false)
+  root=undefined;organ=key;part=undefined;cut=opened;solo=false;reset();loading('Loading '+key.toLowerCase()+'…')
+  if(!cache.has(file))cache.set(file,load(file))
   try{
-   const model=await cache.get(key)!
+   const model=await cache.get(file)!
    if(dead||ticket!==epoch)return
-   root=model;scene.add(root);refresh();loading('')
-  }catch{cache.delete(key);if(ticket===epoch&&!dead)loading('Model unavailable')}
+   root=model;scene.add(root);refresh();loading('');requestFrame()
+  }catch{cache.delete(file);if(ticket===epoch&&!dead)loading('Model unavailable')}
  }
  let start=[0,0]
  const canvas=r.domElement
  canvas.onpointerdown=e=>{start=[e.clientX,e.clientY]}
  canvas.onpointerup=e=>{
-  if(part||!root||Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return
+  if(part||!root||view==='flow'||Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return
   const rect=canvas.getBoundingClientRect(),ray=new T.Raycaster()
   ray.setFromCamera(new T.Vector2(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height),cam)
   const hits=ray.intersectObject(root,true)
@@ -193,21 +234,35 @@ export function createViewer(host:HTMLDivElement,onPick:(part:Part)=>void,loadin
    const m=hit.object as Surface
    if(!m.visible||m.name.startsWith('Corneal'))continue
    if(!cut&&organ==='Eye'&&m.name.startsWith('Sclera'))return
-   const picked=info[organ].parts.find(p=>matches(m,p))
+   const picked=teaching().find(p=>matches(m,p))
    if(picked){onPick(picked);return}
    if(organ==='Heart')break
   }
  }
  return {select,reset,spin,paint,
  zoom:()=>{cam.zoom=cam.zoom>1.2?1:1.68;cam.updateProjectionMatrix();paint()},
+ /** View mode, highlighted step of the blood path and which blood to show. */
+ look:(mode:View,index:number,show:Blood)=>{
+  const changed=step!==index;view=mode;step=index;blood=show;refresh()
+  if(mode==='flow'&&index>=0&&changed){
+   const o=cam.position.clone().sub(controls.target),from=Math.atan2(o.x,o.z),to=flowSteps[index].yaw*Math.PI/180
+   turn={from,to:from+Math.atan2(Math.sin(to-from),Math.cos(to-from)),t:0}
+  }
+  requestFrame()
+ },
+ play:(on:boolean,rate:number)=>{
+  playing=on;bpm=rate
+  if(!on&&view==='exterior')inside?.rest()
+  requestFrame()
+ },
  update:(focus:Part|undefined,isolate:boolean,section:boolean)=>{
   if(part!==focus||cut!==section||solo!==isolate)reset()
   part=focus;solo=isolate;cut=section;refresh()
  },
  dispose(){
-  dead=true;cancelAnimationFrame(frame);controls.removeEventListener('change',requestFrame);controls.dispose();observer.disconnect()
+  dead=true;inside?.dispose();cancelAnimationFrame(frame);controls.removeEventListener('change',requestFrame);controls.dispose();observer.disconnect()
   cache.forEach(p=>p.then(g=>surfaces(g,m=>{
-   m.geometry.dispose();m.userData.base.dispose();m.userData.ghost.dispose()
+   m.geometry.dispose();m.userData.base.dispose();m.userData.ghost.dispose();m.userData.skin?.dispose();m.userData.mask?.dispose()
    for(const v of Object.values(m.userData.base))if(v instanceof T.Texture)v.dispose()
   })).catch(()=>{}))
   env.dispose();r.dispose();canvas.remove()
