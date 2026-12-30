@@ -3,3 +3,12 @@ dist/
 tests/*.png
 *.log
 
+# Blender sources: too large for git, generated, or not ours to publish
+blender/.libs/
+blender/reference/
+blender/**/parts/
+blender/**/draft/
+blender/**/__pycache__/
+blender/**/*.glb
+*.blend
+*.blend1

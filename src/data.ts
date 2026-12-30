@@ -1,4 +1,4 @@
-export type Organ = 'Heart'|'Eye'
+export type Organ = 'Heart'|'Lungs'|'Eye'
 export const organs=['Heart','Brain','Lungs','Liver','Kidneys','Eye','Stomach','Pancreas']
 export interface Part {
  name:string
@@ -11,7 +11,8 @@ export interface Part {
 function part(name:string,description:string,fn:string,meshes:string[],point:Part['point'],sections?:Part[]):Part{
  return {name,description,fn,meshes,point,sections}
 }
-export type View='exterior'|'wire'|'flow'
+export type View='exterior'|'wire'|'flow'|'airways'
+export interface Details{system:string,description:string,parts:Part[]}
 export interface FlowStep{name:string,text:string,rich:boolean,point:[number,number,number],yaw:number}
 // yaw is the camera angle, in degrees, that shows each step best.
 export const flowSteps:FlowStep[]=[
@@ -36,7 +37,29 @@ export const heartCut={system:'Inside the heart',description:'The front is remov
   part('Aortic valve','Three pocket-shaped cusps at the start of the aorta.','Stops blood in the aorta from falling back into the left ventricle.',['Aortic'],[.03,.1,.08]),
   part('Pulmonary valve','Three pocket-shaped cusps at the start of the pulmonary trunk.','Stops blood from returning to the right ventricle.',['PulmonaryValve'],[.17,.4,.48])])
 ]}
-export const info:Record<Organ,{system:string,description:string,parts:Part[]}>={
+const insideLungs=[
+ part('Airways','The windpipe splits again and again into finer and finer tubes.','Carry air in and out. Real lungs divide about 23 times, ending in hundreds of millions of tiny air sacs. The model shows only the larger branches.',['Trachea','Airways'],[-.25,.16,-.02]),
+ part('Pulmonary arteries','Vessels that follow the airways out into each lung. Shown in blue.','Bring oxygen-poor blood from the heart to the air sacs, where it picks up oxygen.',['Artery','Arteries'],[.72,-.2,.05]),
+ part('Pulmonary veins','Vessels that run between the airways. Shown in red.','Return oxygen-rich blood to the left side of the heart.',['Vein'],[-.52,-.04,.05])]
+const lobes=['RightUpper','RightMiddle','RightLower','LeftUpper','LeftLower']
+export const lungsCut:Details={system:'Inside the lungs',description:'The front half is removed to show the airways and blood vessels running through the spongy tissue.',parts:[
+ ...insideLungs,
+ part('Spongy tissue','Soft, stretchy tissue filled with tiny air spaces.','Passes oxygen into the blood and takes carbon dioxide out. The holes are drawn far larger than real air sacs.',lobes,[-1.35,-.95,-.05])]}
+export const lungsAirways:Details={system:'Inside the lungs',description:'The lung surface is made clear to show the branching tubes that carry air and blood.',parts:insideLungs}
+/** Extra teaching content for views that swap in another model. Key: organ + mode. */
+export const inner:Record<string,Details>={Heartcut:heartCut,Lungscut:lungsCut,Lungsairways:lungsAirways}
+export const info:Record<Organ,Details>={
+ Lungs:{system:'Respiratory system',description:'The lungs bring oxygen into the blood and remove carbon dioxide.',parts:[
+ part('Right lung','The larger lung, with three lobes.','Holds slightly more air than the left lung, because the heart takes up space on the left.',['Right'],[-.95,.25,.72],[
+  part('Right upper lobe','The top part of the right lung.','Reaches above the collarbone. The horizontal fissure separates it from the middle lobe.',['RightUpper'],[-.85,.6,.62]),
+  part('Right middle lobe','A small wedge at the front. Only the right lung has one.','Lies next to the heart, between the horizontal and oblique fissures.',['RightMiddle'],[-.95,-.65,.78]),
+  part('Right lower lobe','The back and base of the right lung.','Rests on the diaphragm. Most of it is hidden from the front.',['RightLower'],[-1.52,-1.12,.12])]),
+ part('Left lung','The smaller lung, with two lobes.','Has a hollow on its inner side that makes room for the heart.',['Left'],[1.02,.2,.68],[
+  part('Left upper lobe','The top and front of the left lung.','Includes the lingula, a tongue-shaped area that matches the right middle lobe.',['LeftUpper'],[.95,.5,.62]),
+  part('Left lower lobe','The back and base of the left lung.','Rests on the diaphragm behind the oblique fissure.',['LeftLower'],[1.55,-.85,.05])]),
+ part('Windpipe','The main air tube, also called the trachea.','C-shaped rings of cartilage hold it open. It divides into two main bronchi, one for each lung.',['Trachea'],[0,1.3,.12]),
+ part('Pulmonary vessels','Large vessels that join the heart to the lungs. Cut short in this model.','Arteries bring blood to the lungs. Veins take it back to the heart full of oxygen.',['Artery','Vein'],[.31,.22,.1])
+ ]},
  Heart:{system:'Cardiovascular system',description:'The heart pumps blood through the lungs and the rest of the body.',parts:[
  part('Aorta','The largest artery in the body.','Carries oxygen-rich blood from the left ventricle to the body.',['ascending','arch','descending'],[.13,1.29,.33],[
  part('Ascending aorta','The first segment of the aorta.','Carries blood upward from the left ventricle and supplies the coronary arteries.',['ascending'],[-.12,.97,.56]),

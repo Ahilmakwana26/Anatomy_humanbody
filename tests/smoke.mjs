@@ -113,6 +113,33 @@ await page.locator('.organ').click()
 await page.getByText(/Brain is locked/).waitFor()
 await button('Dismiss')
 await button('Clear search')
+await button('Lungs')
+await title('Lungs')
+await page.locator('[data-pin]').first().waitFor()
+await shot('lungs')
+await button('Inspect Right lung')
+await title('Right lung')
+for(const name of ['Right upper lobe','Right middle lobe','Right lower lobe']){
+ await button(name);await title(name);await button('Isolate '+name.toLowerCase());await shot('lungs-'+name.toLowerCase().replaceAll(' ','-'))
+ await button('Back to right lung')
+}
+await button('Reset')
+await button('Breathe')
+const airA=await pixels();await page.waitForTimeout(700)
+assert.ok(!airA.equals(await pixels()),'Breathe must move the lungs')
+await button('Breathe')
+await page.waitForTimeout(1500)
+const rested=await pixels();await page.waitForTimeout(350)
+assert.ok(rested.equals(await pixels()),'Lungs must come to rest')
+for(const [tab,text] of [['Cross-section',/front half is removed/],['Airways',/made clear/]]){
+ await page.locator('.tabs').getByRole('button',{name:tab}).click()
+ await page.getByText(text).waitFor()
+ await page.locator('[data-pin]').first().waitFor()
+ await shot('lungs-'+tab.toLowerCase())
+ for(const name of ['Airways','Pulmonary arteries','Pulmonary veins',...(tab==='Airways'?[]:['Spongy tissue'])]){
+  await button('Inspect '+name);await title(name);await button('Isolate '+name.toLowerCase());await button('Reset')
+ }
+}
 await button('Eye')
 await title('Eye')
 await page.locator('[data-pin]').first().waitFor()
